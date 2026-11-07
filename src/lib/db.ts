@@ -35,7 +35,7 @@ export function getPool(): Pool | null {
     connectionString,
     max: 10,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: 10000,
     ssl: isLocal
       ? false
       : {
