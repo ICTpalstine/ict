@@ -1,3 +1,4 @@
+
 @import "tailwindcss";
 
 :root {
@@ -986,20 +987,12 @@ p {
 }
 .catalog-card-image {
   width: calc(100% + 40px);
-  height: 110px;
-  object-fit: cover;
-  margin: 0 -20px 16px;
-  border-radius: 13px 13px 0 0;
-  background: #f1f5f5;
+  height: auto;  aspect-ratio: 16 / 9;  object-fit: contain;  object-position: center;  margin: 0 -20px 16px;  padding: 8px;  border-radius: 13px 13px 0 0;  background: linear-gradient(145deg, #f7f8fc, #edf2f7);
 }
 .catalog-card:has(> .catalog-card-image) { padding-top: 0; }
 .catalog-card:has(> .catalog-card-image)::before { display: none; }
 .detail-cover-image {
-  display: block;
-  width: 100%;
-  max-height: 360px;
-  object-fit: cover;
-  margin: 0 0 22px;
+  display: block; width: auto; height: auto; max-width: 100%; max-height: min(70vh, 520px); object-fit: contain; object-position: center; margin: 0 auto 22px;
   border-radius: 12px;
   background: #f1f5f5;
 }
