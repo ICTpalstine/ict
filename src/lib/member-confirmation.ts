@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 import nodemailer from "nodemailer";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { ensureSchema } from "@/lib/db-init";
 import { gmailConfig } from "@/lib/event-mailer";
 import { accountMessages } from "@/lib/i18n/account";
@@ -31,33 +31,36 @@ export async function sendMemberConfirmation(member: MemberUser, locale: "ar" | 
     link.searchParams.set("token", token);
     link.searchParams.set("locale", locale);
 
-    const updated = await query(
-      `UPDATE members
-       SET confirmation_token = $2,
-           confirmation_expires_at = NOW() + $3 * INTERVAL '1 hour',
-           updated_at = NOW()
-       WHERE id = $1 AND email_confirmed_at IS NULL
-         AND (confirmation_expires_at IS NULL
-           OR confirmation_expires_at <= NOW() + $3 * INTERVAL '1 hour' - INTERVAL '1 minute')`,
-      [member.id, hashToken(token), tokenLifetimeHours],
-    );
-    if (updated.rowCount !== 1) return "cooldown";
+    // A failed SMTP attempt rolls back the replacement, preserving the previous link.
+    return await withTransaction(async (client) => {
+      const updated = await client.query(
+        `UPDATE members
+         SET confirmation_token = $2,
+             confirmation_expires_at = NOW() + $3 * INTERVAL '1 hour',
+             updated_at = NOW()
+         WHERE id = $1 AND email_confirmed_at IS NULL
+           AND (confirmation_expires_at IS NULL
+             OR confirmation_expires_at <= NOW() + $3 * INTERVAL '1 hour' - INTERVAL '1 minute')`,
+        [member.id, hashToken(token), tokenLifetimeHours],
+      );
+      if (updated.rowCount !== 1) return "cooldown";
 
-    const transport = nodemailer.createTransport({
-      service: "gmail",
-      auth: config,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
+      const transport = nodemailer.createTransport({
+        service: "gmail",
+        auth: config,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+      });
+      const messages = accountMessages(locale);
+      await transport.sendMail({
+        from: { name: "ICT Community", address: config.user },
+        to: member.email,
+        subject: messages.confirmEmailSubject,
+        text: [messages.confirmEmailIntro, link.href, messages.confirmEmailExpiry].join("\n\n"),
+      });
+      return "sent";
     });
-    const messages = accountMessages(locale);
-    await transport.sendMail({
-      from: { name: "ICT Community", address: config.user },
-      to: member.email,
-      subject: messages.confirmEmailSubject,
-      text: [messages.confirmEmailIntro, link.href, messages.confirmEmailExpiry].join("\n\n"),
-    });
-    return "sent";
   } catch {
     return "sendFailed";
   }

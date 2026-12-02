@@ -35,6 +35,7 @@
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.28.0",
     "eslint-config-next": "16.4.3",
+    "smtp-server": "3.21.8",
     "tailwindcss": "4.3.3",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
