@@ -3,8 +3,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { BellRing, LogOut, Mail, ShieldCheck, UserRound } from "lucide-react";
 import type { Locale } from "@/features/catalog";
+import { accountMessages } from "@/lib/i18n/account";
 
-type Member = { id: string; email: string };
+type Member = { id: string; email: string; emailConfirmed: boolean };
 
 export function AccountClient({
   locale,
@@ -16,6 +17,9 @@ export function AccountClient({
   confirmationError?: boolean;
 }) {
   const en = locale === "en";
+  const messages = accountMessages(locale);
+  const authUrl = `/api/member/auth?locale=${locale}`;
+  const eventsUrl = `/api/member/events?locale=${locale}`;
   const [member, setMember] = useState<Member | null>(null);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<"login" | "signup">("signup");
@@ -23,22 +27,19 @@ export function AccountClient({
   const [password, setPassword] = useState("");
   const [eventsEnabled, setEventsEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(() => {
-    if (confirmationError) {
-      return en
-        ? "We couldn't confirm this email link. Request a new confirmation email and try again."
-        : "تعذّر تأكيد البريد من هذا الرابط. اطلب رسالة تأكيد جديدة وحاول مرة ثانية.";
-    }
-    return confirmed
-      ? en
-        ? "Your email is confirmed. Sign in to manage event alerts."
-        : "تم تأكيد بريدك. سجّل دخولك لإدارة تنبيهات الفعاليات."
-      : "";
-  });
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState(confirmed ? messages.confirmSuccess : "");
+  const [error, setError] = useState(confirmationError ? messages.confirmInvalid : "");
+
+  function handleSessionExpiry() {
+    setMember(null);
+    setEventsEnabled(false);
+    setMode("login");
+    setMessage("");
+    setError(messages.sessionExpired);
+  }
 
   useEffect(() => {
-    fetch("/api/member/session", { cache: "no-store" })
+    fetch(`/api/member/session?locale=${locale}`, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error);
@@ -49,24 +50,29 @@ export function AccountClient({
         setError(cause.message);
         setLoading(false);
       });
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     if (!member) return;
-    fetch("/api/member/events", { cache: "no-store" })
+    let active = true;
+    fetch(eventsUrl, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
-        if (response.ok) setEventsEnabled(Boolean(data.eventsEnabled));
+        if (!active) return;
+        if (response.status === 401) {
+          setMember(null);
+          setEventsEnabled(false);
+          setMode("login");
+          setMessage("");
+          setError(messages.sessionExpired);
+        } else if (response.ok) setEventsEnabled(Boolean(data.eventsEnabled));
         else setError(data.error ?? "");
       })
-      .catch(() =>
-        setError(
-          en
-            ? "Could not load notification preferences."
-            : "تعذّر تحميل إعدادات التنبيهات.",
-        ),
-      );
-  }, [member, en]);
+      .catch(() => {
+        if (active) setError(messages.authUnavailable);
+      });
+    return () => { active = false; };
+  }, [member, eventsUrl, messages]);
 
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -74,7 +80,7 @@ export function AccountClient({
     setError("");
     setMessage("");
     try {
-      const response = await fetch("/api/member/auth", {
+      const response = await fetch(authUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: mode, email, password, locale }),
@@ -84,17 +90,14 @@ export function AccountClient({
         throw new Error(
           data.error ?? (en ? "Authentication failed." : "تعذّر تسجيل الدخول."),
         );
-      if (data.confirmationRequired) {
-        setMessage(data.message);
-        setMode("login");
-        return;
-      }
       setMember(data.member);
       setPassword("");
       setMessage(
-        en
-          ? "You are signed in. Choose your notification preferences below."
-          : "تم تسجيل دخولك. اختَر إعدادات تنبيهات الفعاليات بالأسفل.",
+        data.confirmationMessage ?? (data.member.emailConfirmed
+          ? en
+            ? "You are signed in. Choose your notification preferences below."
+            : "تم تسجيل دخولك. اختَر إعدادات تنبيهات الفعاليات بالأسفل."
+          : ""),
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "حدث خطأ غير متوقع.");
@@ -109,12 +112,16 @@ export function AccountClient({
     setError("");
     setMessage("");
     try {
-      const response = await fetch("/api/member/events", {
+      const response = await fetch(eventsUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ eventsEnabled: nextValue }),
       });
       const data = await response.json();
+      if (response.status === 401) {
+        handleSessionExpiry();
+        return;
+      }
       if (!response.ok)
         throw new Error(
           data.error ??
@@ -139,11 +146,45 @@ export function AccountClient({
     }
   }
 
+  async function resendConfirmation() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch(authUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resend", locale }),
+      });
+      const data = await response.json();
+      if (response.status === 401) {
+        handleSessionExpiry();
+        return;
+      }
+      if (!response.ok) throw new Error(data.error ?? messages.sendFailed);
+      if (data.emailConfirmed && member) setMember({ ...member, emailConfirmed: true });
+      setMessage(data.message);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : messages.sendFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function signOut() {
-    await fetch("/api/member/auth", { method: "DELETE" });
-    setMember(null);
-    setEventsEnabled(false);
-    setMessage(en ? "You have signed out." : "تم تسجيل خروجك.");
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(authUrl, { method: "DELETE" });
+      if (!response.ok) throw new Error(messages.authUnavailable);
+      setMember(null);
+      setEventsEnabled(false);
+      setMessage(en ? "You have signed out." : "تم تسجيل خروجك.");
+    } catch {
+      setError(messages.authUnavailable);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -173,6 +214,7 @@ export function AccountClient({
             </div>
             <button
               type="button"
+              disabled={busy}
               className="account-signout"
               onClick={() => void signOut()}
             >
@@ -180,6 +222,19 @@ export function AccountClient({
               {en ? "Sign out" : "تسجيل خروج"}
             </button>
           </div>
+          {!member.emailConfirmed && (
+            <>
+              <p className="account-privacy">{messages.unconfirmed}</p>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={busy}
+                onClick={() => void resendConfirmation()}
+              >
+                {messages.resend}
+              </button>
+            </>
+          )}
           <div className="account-preference">
             <div className="account-pref-icon">
               <BellRing size={21} />
@@ -197,8 +252,9 @@ export function AccountClient({
             <button
               type="button"
               role="switch"
+              aria-label={en ? "Event email alerts" : "تنبيهات الفعاليات على البريد"}
               aria-checked={eventsEnabled}
-              disabled={busy}
+              disabled={busy || (!member.emailConfirmed && !eventsEnabled)}
               className={`account-toggle ${eventsEnabled ? "on" : ""}`}
               onClick={() => void toggleEvents()}
             >
