@@ -22,5 +22,29 @@
   "free": "Free",
   "footer": "A community sharing knowledge and technology opportunities.",
   "language": "العربية",
-  "allCategories": "All categories"
+  "allCategories": "All categories",
+  "account": {
+    "confirmPrompt": "Confirm your email address for ICT Community.",
+    "confirmButton": "Confirm email address",
+    "confirmSuccess": "Your email is confirmed. Sign in if you need to manage your event alerts.",
+    "confirmInvalid": "This confirmation link is invalid or expired. Sign in to request a new one.",
+    "confirmRetry": "Confirmation is temporarily unavailable. Try the link again later.",
+    "confirmEmailSubject": "Confirm your ICT Community email address",
+    "confirmEmailIntro": "Open this link to confirm your email address for ICT Community:",
+    "confirmEmailExpiry": "The link expires after 24 hours. If you did not request it, you can ignore this message.",
+    "unconfirmed": "Confirm your email address before turning on event alerts.",
+    "resend": "Send confirmation email",
+    "sent": "Check your inbox for the confirmation link.",
+    "sendFailed": "We couldn't send a confirmation email. Try again later.",
+    "cooldown": "Wait at least one minute before requesting another confirmation email.",
+    "alreadyConfirmed": "Your email address is already confirmed.",
+    "signinRequired": "Sign in to continue.",
+    "invalidRequest": "This request is invalid.",
+    "invalidFields": "Enter a valid email and a password of 8 to 128 characters.",
+    "duplicateEmail": "This email is already registered. Sign in instead.",
+    "invalidCredentials": "The email or password is incorrect.",
+    "authUnavailable": "We couldn't complete the account request. Try again later.",
+    "rateLimited": "Too many requests. Try again later.",
+    "sessionExpired": "Your session has expired. Sign in again."
+  }
 }

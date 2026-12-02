@@ -1,0 +1,49 @@
+name: Email confirmation
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ict_confirmation_test
+          POSTGRES_USER: ict_test
+          POSTGRES_PASSWORD: ict_test_local_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ict_test -d ict_confirmation_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NEXT_PUBLIC_SITE_URL: https://ict-confirmation.example.test
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm exec next typegen
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Test resending confirmation email
+        run: node --test tests/member-confirmation.test.mjs
+        env:
+          TEST_DATABASE_URL: postgresql://ict_test:ict_test_local_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ict_confirmation_test
