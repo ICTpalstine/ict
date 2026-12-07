@@ -47,9 +47,9 @@ async function upload(files) {
   return { response, data: await response.json().catch(() => null) };
 }
 
-function content(id, status = "draft", title = `Acceptance ${id}`) {
+function content(id, status = "draft", title = `Acceptance ${id}`, type = "resource") {
   return {
-    id, slug: id, type: "resource", title, titleEn: title,
+    id, slug: id, type, title, titleEn: title,
     summary: "Temporary API acceptance test record.", summaryEn: "Temporary API acceptance test record.",
     category: "General", categoryEn: "General", url: "https://example.com/acceptance",
     tags: ["acceptance"], status,
@@ -83,7 +83,8 @@ assert.ok(cookie, "Admin login should set its session cookie.");
 console.log("PASS admin login creates a session");
 
 const ids = [`accept-${randomUUID().replaceAll("-", "")}`, `accept-${randomUUID().replaceAll("-", "")}`];
-const category = `Acceptance ${randomUUID().slice(0, 8)}`;
+const categoryNames = Object.fromEntries(["course", "ai-tool", "resource", "opportunity", "event"].map((type) => [type, `Acceptance ${type} ${randomUUID().slice(0, 8)}`]));
+const typeIds = Object.keys(categoryNames).map((type) => `accept-${type.replaceAll("-", "")}-${randomUUID().replaceAll("-", "")}`);
 const linkId = `accept-${randomUUID().replaceAll("-", "")}`;
 let originalLinks = [];
 let communityLinksCaptured = false;
@@ -114,6 +115,37 @@ try {
     assert.equal(invalid.response.status, 400);
   });
 
+  await check("create, update, publish, search, and delete all five content types", async () => {
+    const types = ["course", "ai-tool", "resource", "opportunity", "event"];
+    for (const [index, type] of types.entries()) {
+      const id = typeIds[index];
+      const created = await json("/api/admin/content", "POST", content(id, "draft", `Draft ${type}`, type));
+      assert.equal(created.response.status, 200);
+      const updated = await json("/api/admin/content", "POST", content(id, "published", `Published ${type}`, type));
+      assert.equal(updated.response.status, 200);
+      const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(id)}&locale=en`).then((r) => r.json());
+      assert.ok(search.items.some((item) => item.slug === id), `${type} should appear in public search after publishing.`);
+      const deletion = await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } });
+      assert.equal(deletion.status, 200);
+      const removed = await json("/api/admin/content");
+      assert.ok(!removed.data.items.some((item) => item.id === id));
+    }
+  });
+
+  await check("content save failure returns a server error without persisting", async () => {
+    const failedId = `accept-reject-${randomUUID().replaceAll("-", "")}`;
+    const constraint = `acceptance_content_reject_${randomUUID().replaceAll("-", "")}`;
+    await db.query(`ALTER TABLE site_content_records ADD CONSTRAINT ${constraint} CHECK (id <> '${failedId}') NOT VALID`);
+    try {
+      const failed = await json("/api/admin/content", "POST", content(failedId));
+      assert.equal(failed.response.status, 500);
+      const persisted = await db.query("SELECT 1 FROM site_content_records WHERE id = $1", [failedId]);
+      assert.equal(persisted.rowCount, 0);
+    } finally {
+      await db.query(`ALTER TABLE site_content_records DROP CONSTRAINT IF EXISTS ${constraint}`);
+    }
+  });
+
   await check("independent concurrent content writes preserved", async () => {
     const writes = await Promise.all(ids.map((id) => json("/api/admin/content", "POST", content(id, "published"))));
     assert.ok(writes.every(({ response }) => response.status === 200));
@@ -123,11 +155,13 @@ try {
     assert.ok(search.items.some((item) => item.slug === ids[1]), "Published item should appear in public search.");
   });
 
-  await check("category add persists", async () => {
-    const add = await json("/api/admin/categories", "POST", { type: "resource", name: category });
-    assert.equal(add.response.status, 200);
+  await check("category additions persist across all five content types", async () => {
+    for (const [type, name] of Object.entries(categoryNames)) {
+      const add = await json("/api/admin/categories", "POST", { type, name });
+      assert.equal(add.response.status, 200);
+    }
     const list = await json("/api/admin/categories");
-    assert.ok(list.data.categories.resource.includes(category));
+    for (const [type, name] of Object.entries(categoryNames)) assert.ok(list.data.categories[type].includes(name));
   });
 
   await check("community links validate IDs and persist", async () => {
@@ -200,13 +234,18 @@ try {
   for (const id of ids) {
     await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
   }
+  for (const id of typeIds) {
+    await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
+  }
   for (const id of mediaIds) {
     await fetch(`${baseUrl}/api/admin/media?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
   }
   if (communityLinksCaptured) {
     await json("/api/admin/community-links", "PUT", { items: originalLinks }).catch(() => {});
   }
-  await db.query("DELETE FROM site_categories WHERE type = $1 AND name = $2", ["resource", category]).catch(() => {});
+  for (const [type, name] of Object.entries(categoryNames)) {
+    await db.query("DELETE FROM site_categories WHERE type = $1 AND name = $2", [type, name]).catch(() => {});
+  }
   await fetch(`${baseUrl}/api/admin/session`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
   await db.end();
 }
