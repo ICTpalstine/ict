@@ -71,12 +71,19 @@ jobs:
             sleep 2
           done
           curl --fail --silent http://localhost:3000/api/admin/session > /dev/null
-          if pnpm test:acceptance; then
+          if ACCEPTANCE_MEDIA_ID_FILE="$RUNNER_TEMP/ict-acceptance-media-id" pnpm test:acceptance; then
             :
           else
             cat "$RUNNER_TEMP/ict-next-server.log"
             exit 1
           fi
+
+      - name: Restart app and verify uploaded image persists
+        run: |
+          pnpm start --port 3000 > "$RUNNER_TEMP/ict-next-restarted.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          ACCEPTANCE_MEDIA_ID_FILE="$RUNNER_TEMP/ict-acceptance-media-id" node scripts/acceptance-media-restart.mjs
 
       - name: Back up and restore into a separate database
         run: |

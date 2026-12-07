@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 
 const baseUrl = (process.env.ACCEPTANCE_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const password = process.env.ADMIN_PASSWORD;
@@ -89,6 +90,7 @@ const linkId = `accept-${randomUUID().replaceAll("-", "")}`;
 let originalLinks = [];
 let communityLinksCaptured = false;
 let mediaIds = [];
+let persistentMediaId = null;
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p1cAAAAASUVORK5CYII=", "base64");
 const asFile = (name, bytes = png, type = "image/png") => ({ name, blob: new Blob([bytes], { type }) });
 
@@ -231,6 +233,18 @@ try {
     const list = await json("/api/admin/content");
     assert.ok(ids.every((id) => !list.data.items.some((item) => item.id === id)));
   });
+
+  await check("upload image for the post-restart persistence check", async () => {
+    const mediaFile = process.env.ACCEPTANCE_MEDIA_ID_FILE;
+    assert.ok(mediaFile, "Set ACCEPTANCE_MEDIA_ID_FILE for the restart persistence check.");
+    const uploaded = await upload([asFile("restart-persistence.png")]);
+    assert.equal(uploaded.response.status, 201);
+    persistentMediaId = uploaded.data.items[0].id;
+    const stored = await db.query("SELECT data FROM media_assets WHERE id = $1", [persistentMediaId]);
+    assert.equal(stored.rowCount, 1, "Uploaded image must be stored in PostgreSQL.");
+    assert.deepEqual(stored.rows[0].data, png);
+    await writeFile(mediaFile, persistentMediaId, "utf8");
+  });
 } finally {
   for (const id of ids) {
     await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
@@ -239,7 +253,9 @@ try {
     await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
   }
   for (const id of mediaIds) {
-    await fetch(`${baseUrl}/api/admin/media?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
+    if (id !== persistentMediaId) {
+      await fetch(`${baseUrl}/api/admin/media?id=${id}`, { method: "DELETE", headers: { origin, cookie } }).catch(() => {});
+    }
   }
   if (communityLinksCaptured) {
     await json("/api/admin/community-links", "PUT", { items: originalLinks }).catch(() => {});
