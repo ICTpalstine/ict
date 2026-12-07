@@ -71,7 +71,12 @@ jobs:
             sleep 2
           done
           curl --fail --silent http://localhost:3000/api/admin/session > /dev/null
-          pnpm test:acceptance
+          if pnpm test:acceptance; then
+            :
+          else
+            cat "$RUNNER_TEMP/ict-next-server.log"
+            exit 1
+          fi
 
       - name: Back up and restore into a separate database
         run: |
