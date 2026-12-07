@@ -106,7 +106,7 @@ try {
     const list = await json("/api/admin/content");
     assert.equal(list.data.items.filter((item) => item.id === ids[0]).length, 1);
     assert.equal(list.data.items.find((item) => item.id === ids[0]).title, `Updated ${ids[0]}`);
-    const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(ids[0])}&locale=en`).then((r) => r.json());
+    const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(`Updated ${ids[0]}`)}&locale=en`).then((r) => r.json());
     assert.equal(search.count, 0, "Draft must remain private from public search.");
   });
 
@@ -121,9 +121,10 @@ try {
       const id = typeIds[index];
       const created = await json("/api/admin/content", "POST", content(id, "draft", `Draft ${type}`, type));
       assert.equal(created.response.status, 200);
-      const updated = await json("/api/admin/content", "POST", content(id, "published", `Published ${type}`, type));
+      const publishedTitle = `Published ${type} ${id}`;
+      const updated = await json("/api/admin/content", "POST", content(id, "published", publishedTitle, type));
       assert.equal(updated.response.status, 200);
-      const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(id)}&locale=en`).then((r) => r.json());
+      const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(publishedTitle)}&locale=en`).then((r) => r.json());
       assert.ok(search.items.some((item) => item.slug === id), `${type} should appear in public search after publishing.`);
       const deletion = await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } });
       assert.equal(deletion.status, 200);
@@ -151,7 +152,7 @@ try {
     assert.ok(writes.every(({ response }) => response.status === 200));
     const list = await json("/api/admin/content");
     assert.ok(ids.every((id) => list.data.items.some((item) => item.id === id)));
-    const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(ids[1])}&locale=en`).then((r) => r.json());
+    const search = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent(`Acceptance ${ids[1]}`)}&locale=en`).then((r) => r.json());
     assert.ok(search.items.some((item) => item.slug === ids[1]), "Published item should appear in public search.");
   });
 
