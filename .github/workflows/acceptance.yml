@@ -53,7 +53,7 @@ jobs:
 
       - name: Preserve existing content and media during schema initialization
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO site_content_records (id, record) VALUES ('acceptance-preserved', jsonb_build_object('id', 'acceptance-preserved', 'marker', 'preserved')); INSERT INTO media_assets (id, name, type, size, data) VALUES ('00000000-0000-4000-8000-000000000099', 'acceptance-preserved.png', 'image/png', 1, decode('00', 'hex'));"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO site_content_records (id, record) VALUES ('acceptance-preserved', jsonb_build_object('id', 'acceptance-preserved', 'marker', 'preserved', 'updatedAt', '2026-12-07T00:00:00.000Z')); INSERT INTO media_assets (id, name, type, size, data) VALUES ('00000000-0000-4000-8000-000000000099', 'acceptance-preserved.png', 'image/png', 1, decode('00', 'hex'));"
           pnpm db:init
           test "$(psql "$DATABASE_URL" -Atc "SELECT record->>'marker' FROM site_content_records WHERE id='acceptance-preserved'")" = "preserved"
           test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM media_assets WHERE id='00000000-0000-4000-8000-000000000099'")" = "1"

@@ -6,7 +6,6 @@ import { z } from "zod";
 import { badRequestResponse, consumeRateLimit, isSameOriginMutation, rateLimitResponse, readJsonBody } from "@/lib/request-security";
 
 export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 
 const contentTypes: CatalogType[] = ["course", "ai-tool", "resource", "opportunity", "event"];
 const idSchema = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
