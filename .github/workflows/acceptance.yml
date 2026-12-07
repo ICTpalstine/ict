@@ -37,14 +37,14 @@ jobs:
       ADMIN_SESSION_SECRET: acceptance-test-secret-not-used-outside-ci-2026
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: pnpm
+
+      - name: Install the pinned pnpm version
+        run: npm install --global pnpm@12.15.0
 
       - run: pnpm install --frozen-lockfile
 
