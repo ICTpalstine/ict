@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { query, isDbConfigured } from "@/lib/db";
+import { query, withTransaction, isDbConfigured } from "@/lib/db";
 import { ensureSchema } from "@/lib/db-init";
 
 export type MediaRecord = {
@@ -105,38 +105,52 @@ export async function storeMedia(
   file: File,
   verifiedImage: VerifiedImage,
 ): Promise<MediaRecord> {
+  const [record] = await storeMediaBatch([{ file, verifiedImage }]);
+  return record;
+}
+
+export async function storeMediaBatch(
+  uploads: Array<{ file: File; verifiedImage: VerifiedImage }>,
+): Promise<MediaRecord[]> {
   if (!isDbConfigured()) {
     throw new Error("إعدادات قاعدة بيانات PostgreSQL غير مكتملة.");
   }
 
   await ensureSchema();
-
-  const safeName =
-    file.name
+  const records = uploads.map(({ file, verifiedImage }) => {
+    const name = file.name
       .replace(/\\/g, "/")
       .split("/")
       .pop()
       ?.replace(/[\u0000-\u001f\u007f]/g, "")
       .slice(0, 150) || "image";
+    return {
+      id: randomUUID(),
+      name,
+      type: verifiedImage.type,
+      size: verifiedImage.bytes.byteLength,
+      data: Buffer.from(verifiedImage.bytes),
+      createdAt: new Date().toISOString(),
+    };
+  });
 
-  const id = randomUUID();
-  const createdAt = new Date().toISOString();
-  const size = verifiedImage.bytes.byteLength;
-  const buffer = Buffer.from(verifiedImage.bytes);
+  await withTransaction(async (client) => {
+    for (const record of records) {
+      await client.query(
+        `INSERT INTO media_assets (id, name, type, size, data, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [record.id, record.name, record.type, record.size, record.data, record.createdAt],
+      );
+    }
+  });
 
-  await query(
-    `INSERT INTO media_assets (id, name, type, size, data, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [id, safeName, verifiedImage.type, size, buffer, createdAt],
-  );
-
-  return {
-    id,
-    name: safeName,
-    type: verifiedImage.type,
-    size,
-    createdAt,
-  };
+  return records.map((record) => ({
+    id: record.id,
+    name: record.name,
+    type: record.type,
+    size: record.size,
+    createdAt: record.createdAt,
+  }));
 }
 
 export async function deleteMedia(id: string): Promise<MediaRecord | null> {

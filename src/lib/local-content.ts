@@ -111,6 +111,44 @@ export async function writeContent(items: ContentRecord[]) {
   });
 }
 
+export async function saveContentRecord(record: ContentRecord) {
+  if (!isDbConfigured()) {
+    throw new Error("إعدادات قاعدة بيانات PostgreSQL غير مكتملة.");
+  }
+
+  await ensureSchema();
+  await query(
+    `INSERT INTO site_content_records (id, record, is_deleted, updated_at)
+     VALUES ($1, $2, FALSE, $3)
+     ON CONFLICT (id) DO UPDATE
+     SET record = EXCLUDED.record,
+         is_deleted = FALSE,
+         updated_at = EXCLUDED.updated_at`,
+    [record.id, JSON.stringify(record), record.updatedAt],
+  );
+}
+
+export async function deleteContentRecord(id: string) {
+  if (!isDbConfigured()) {
+    throw new Error("إعدادات قاعدة بيانات PostgreSQL غير مكتملة.");
+  }
+
+  await ensureSchema();
+  const seeded = seededContent.find((item) => item.id === id);
+  const result = await query(
+    `INSERT INTO site_content_records (id, record, is_deleted, updated_at)
+     SELECT $1, $2::jsonb, TRUE, NOW()
+     WHERE EXISTS (
+       SELECT 1 FROM site_content_records WHERE id = $1 AND is_deleted = FALSE
+     ) OR $3::boolean
+     ON CONFLICT (id) DO UPDATE
+     SET is_deleted = TRUE, updated_at = NOW()
+     RETURNING id`,
+    [id, JSON.stringify(seeded ?? { id }), Boolean(seeded)],
+  );
+  return result.rowCount === 1;
+}
+
 export async function readCategories(): Promise<Record<CatalogType, string[]>> {
   const categories = Object.fromEntries(
     (Object.keys(defaultCategories) as CatalogType[]).map((type) => [

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminRequired, hasAdminSession } from "@/lib/admin-auth";
-import { readContent, writeContent, type ContentRecord } from "@/lib/local-content";
+import { deleteContentRecord, readContent, saveContentRecord, type ContentRecord } from "@/lib/local-content";
 import type { CatalogType } from "@/features/catalog";
 import { z } from "zod";
 import { badRequestResponse, consumeRateLimit, isSameOriginMutation, rateLimitResponse, readJsonBody } from "@/lib/request-security";
@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
       imageUrl: value.imageUrl,
       startAt: value.startAt ? new Date(value.startAt).toISOString() : undefined,
     };
-    await writeContent(existing ? items.map((item) => item.id === record.id ? record : item) : [record, ...items]);
+    await saveContentRecord(record);
     return NextResponse.json({ item: record }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "تعذّر حفظ المحتوى." }, { status: 500 });
@@ -97,9 +97,8 @@ export async function DELETE(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
   if (!id || !idSchema.safeParse(id).success) return badRequestResponse(400, "معرّف المحتوى غير صالح.");
   try {
-    const items = await readContent();
-    if (!items.some((item) => item.id === id)) return NextResponse.json({ error: "المحتوى غير موجود." }, { status: 404 });
-    await writeContent(items.filter((item) => item.id !== id));
+    const deleted = await deleteContentRecord(id);
+    if (!deleted) return NextResponse.json({ error: "المحتوى غير موجود." }, { status: 404 });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "تعذّر حذف المحتوى." }, { status: 500 });
