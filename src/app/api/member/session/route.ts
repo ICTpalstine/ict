@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import {
   clearLegacyMemberCookies,
   getMemberUser,
@@ -6,13 +6,13 @@ import {
   memberNotConfigured,
 } from "@/lib/member-auth";
 
-export async function GET() {
-  if (!isMemberAuthConfigured()) return memberNotConfigured();
+export async function GET(request: NextRequest) {
+  if (!isMemberAuthConfigured()) return memberNotConfigured(request.nextUrl.searchParams.get("locale"));
   const user = await getMemberUser();
   const response = NextResponse.json(
     {
       authenticated: Boolean(user),
-      member: user ? { id: user.id, email: user.email } : null,
+      member: user,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

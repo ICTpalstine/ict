@@ -44,6 +44,12 @@ CREATE TABLE IF NOT EXISTS members (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Earlier signup assigned the same timestamp to creation and confirmation.
+ALTER TABLE members ADD COLUMN IF NOT EXISTS confirmation_expires_at TIMESTAMPTZ;
+UPDATE members SET email_confirmed_at = NULL WHERE email_confirmed_at = created_at;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_members_confirmation_token ON members(confirmation_token)
+  WHERE confirmation_expires_at IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS member_sessions (
   token TEXT PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,

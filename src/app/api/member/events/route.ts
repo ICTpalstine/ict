@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { accountMessages } from "@/lib/i18n/account";
 import {
   getMemberUser,
   isMemberAuthConfigured,
@@ -15,10 +16,11 @@ import {
 
 export const runtime = "nodejs";
 
-export async function GET() {
-  if (!isMemberAuthConfigured()) return memberNotConfigured();
+export async function GET(request: NextRequest) {
+  const locale = request.nextUrl.searchParams.get("locale");
+  if (!isMemberAuthConfigured()) return memberNotConfigured(locale);
   const user = await getMemberUser();
-  if (!user) return NextResponse.json({ error: "سجّل الدخول أولاً." }, { status: 401 });
+  if (!user) return badRequestResponse(401, accountMessages(locale).sessionExpired);
 
   try {
     const result = await query<{ events_enabled: boolean }>(
@@ -40,13 +42,15 @@ export async function GET() {
 }
 
 export async function PUT(request: NextRequest) {
-  if (!isMemberAuthConfigured()) return memberNotConfigured();
+  const locale = request.nextUrl.searchParams.get("locale");
+  const messages = accountMessages(locale);
+  if (!isMemberAuthConfigured()) return memberNotConfigured(locale);
   if (!isSameOriginMutation(request)) return badRequestResponse(403, "الطلب غير مسموح.");
   const limit = consumeRateLimit(request, "member-event-preferences", 30, 60 * 60 * 1000);
   if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds);
 
   const user = await getMemberUser();
-  if (!user) return NextResponse.json({ error: "سجّل الدخول أولاً." }, { status: 401 });
+  if (!user) return badRequestResponse(401, accountMessages(locale).sessionExpired);
 
   const body = await readJsonBody(request, 2 * 1024);
   if (!body.ok) return badRequestResponse(body.status, "إعداد التنبيه غير صالح.");
@@ -59,6 +63,7 @@ export async function PUT(request: NextRequest) {
   }
 
   const eventsEnabled = (body.value as { eventsEnabled: boolean }).eventsEnabled;
+  if (eventsEnabled && !user.emailConfirmed) return badRequestResponse(403, messages.unconfirmed);
 
   try {
     await query(

@@ -3,8 +3,9 @@ import "server-only";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { query, isDbConfigured } from "@/lib/db";
+import { query, isDbConfigured, withTransaction } from "@/lib/db";
 import { ensureSchema } from "@/lib/db-init";
+import { accountMessages } from "@/lib/i18n/account";
 
 const MEMBER_COOKIE_NAME = "ict_member_session";
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -13,12 +14,9 @@ export function isMemberAuthConfigured(): boolean {
   return isDbConfigured();
 }
 
-export function memberNotConfigured() {
+export function memberNotConfigured(locale?: unknown) {
   return NextResponse.json(
-    {
-      error:
-        "تسجيل الأعضاء غير مفعّل بعد. أضف إعدادات DATABASE_URL إلى ملف .env.local.",
-    },
+    { error: accountMessages(locale).authUnavailable },
     { status: 503, headers: { "Cache-Control": "no-store" } },
   );
 }
@@ -43,7 +41,7 @@ export type MemberUser = {
   id: string;
   email: string;
   preferredLocale?: string;
-  emailConfirmed?: boolean;
+  emailConfirmed: boolean;
 };
 
 export async function getMemberUser(): Promise<MemberUser | null> {
@@ -83,6 +81,23 @@ export async function getMemberUser(): Promise<MemberUser | null> {
   }
 }
 
+export class MemberAuthError extends Error {
+  constructor(readonly code: "duplicateEmail" | "invalidCredentials") {
+    super(code);
+  }
+}
+
+async function setSessionCookie(token: string, maxAge: number) {
+  const cookieStore = await cookies();
+  cookieStore.set(MEMBER_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge,
+  });
+}
+
 export async function signUpMember({
   email,
   password,
@@ -92,67 +107,39 @@ export async function signUpMember({
   password: string;
   locale?: string;
 }): Promise<{ member: MemberUser }> {
-  if (!isMemberAuthConfigured()) {
-    throw new Error("قاعدة البيانات غير مهيأة.");
-  }
-
   await ensureSchema();
 
   const normalizedEmail = email.trim().toLowerCase();
-  const existing = await query(`SELECT id FROM members WHERE email = $1`, [
-    normalizedEmail,
-  ]);
-  if (existing.rows.length > 0) {
-    throw new Error("البريد الإلكتروني مسجل مسبقًا. سجّل الدخول بدلاً من ذلك.");
-  }
-
   const salt = randomBytes(16).toString("hex");
   const hash = hashPassword(password, salt);
-  const now = new Date();
   const preferredLocale = locale === "en" ? "en" : "ar";
-
-  const memberResult = await query<{ id: string; email: string }>(
-    `INSERT INTO members (email, password_hash, password_salt, email_confirmed_at, preferred_locale, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $6)
-     RETURNING id, email`,
-    [normalizedEmail, hash, salt, now.toISOString(), preferredLocale, now.toISOString()],
-  );
-
-  const member = memberResult.rows[0];
-
-  await query(
-    `INSERT INTO event_subscriptions (user_id, events_enabled, created_at, updated_at)
-     VALUES ($1, false, $2, $2)
-     ON CONFLICT (user_id) DO NOTHING`,
-    [member.id, now.toISOString()],
-  );
-
   const sessionToken = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
 
-  await query(
-    `INSERT INTO member_sessions (token, user_id, expires_at, created_at)
-     VALUES ($1, $2, $3, $4)`,
-    [sessionToken, member.id, expiresAt.toISOString(), now.toISOString()],
-  );
+  const member = await withTransaction(async (client) => {
+    const result = await client.query<{ id: string; email: string }>(
+      `INSERT INTO members (email, password_hash, password_salt, preferred_locale)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (email) DO NOTHING
+       RETURNING id, email`,
+      [normalizedEmail, hash, salt, preferredLocale],
+    );
+    const user = result.rows[0];
+    if (!user) throw new MemberAuthError("duplicateEmail");
 
-  const cookieStore = await cookies();
-  cookieStore.set(MEMBER_COOKIE_NAME, sessionToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: Math.floor(SESSION_DURATION_MS / 1000),
+    await client.query(
+      `INSERT INTO event_subscriptions (user_id) VALUES ($1)`,
+      [user.id],
+    );
+    await client.query(
+      `INSERT INTO member_sessions (token, user_id, expires_at) VALUES ($1, $2, $3)`,
+      [sessionToken, user.id, expiresAt],
+    );
+    return user;
   });
 
-  return {
-    member: {
-      id: member.id,
-      email: member.email,
-      preferredLocale,
-      emailConfirmed: true,
-    },
-  };
+  await setSessionCookie(sessionToken, SESSION_DURATION_MS / 1000);
+  return { member: { ...member, preferredLocale, emailConfirmed: false } };
 }
 
 export async function signInMember({
@@ -185,7 +172,7 @@ export async function signInMember({
 
   const user = result.rows[0];
   if (!user || !verifyPassword(password, user.password_hash, user.password_salt)) {
-    throw new Error("بيانات الدخول غير صحيحة. تحقق من البريد وكلمة المرور.");
+    throw new MemberAuthError("invalidCredentials");
   }
 
   const sessionToken = randomBytes(32).toString("hex");
@@ -198,14 +185,7 @@ export async function signInMember({
     [sessionToken, user.id, expiresAt.toISOString(), now.toISOString()],
   );
 
-  const cookieStore = await cookies();
-  cookieStore.set(MEMBER_COOKIE_NAME, sessionToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: Math.floor(SESSION_DURATION_MS / 1000),
-  });
+  await setSessionCookie(sessionToken, SESSION_DURATION_MS / 1000);
 
   return {
     member: {
@@ -218,22 +198,13 @@ export async function signInMember({
 }
 
 export async function signOutMember(): Promise<void> {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get(MEMBER_COOKIE_NAME)?.value;
-    if (token) {
-      await query(`DELETE FROM member_sessions WHERE token = $1`, [token]);
-    }
-    cookieStore.set(MEMBER_COOKIE_NAME, "", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 0,
-    });
-  } catch (error) {
-    console.error("Error signing out member:", error);
+  await ensureSchema();
+  const cookieStore = await cookies();
+  const token = cookieStore.get(MEMBER_COOKIE_NAME)?.value;
+  if (token && /^[0-9a-f]{64}$/i.test(token)) {
+    await query(`DELETE FROM member_sessions WHERE token = $1`, [token]);
   }
+  await setSessionCookie("", 0);
 }
 
 export function clearLegacyMemberCookies(response: NextResponse) {
