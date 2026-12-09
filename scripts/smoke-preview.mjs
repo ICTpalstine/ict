@@ -75,6 +75,9 @@ async function main() {
   for (const locale of ["ar", "en"]) {
     const page = await request(`/${locale}/account`, 200);
     assert.match(await page.text(), new RegExp(`<html[^>]*lang="${locale}"`));
+    const missing = await request(`/${locale}/courses/${randomUUID()}`, 404);
+    const heading = locale === "en" ? "We couldn" : "ما لقينا الصفحة.";
+    assert.ok((await missing.text()).includes(heading), `Missing localized 404 heading for ${locale}`);
   }
 
   const member = await request("/api/member/session", 200);

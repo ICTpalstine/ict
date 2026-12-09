@@ -223,6 +223,21 @@ try {
     assert.equal((await fetch(`${baseUrl}/api/media/${replacementId}`)).status, 200);
   });
 
+  await check("repeated deletion of seeded content returns 404", async () => {
+    const list = await json("/api/admin/content");
+    const existing = await db.query("SELECT id FROM site_content_records");
+    const storedIds = new Set(existing.rows.map(({ id }) => id));
+    const seedId = list.data.items.find((item) => !storedIds.has(item.id))?.id;
+    assert.ok(seedId, "A disposable test database must include seeded content.");
+    const path = `/api/admin/content?id=${encodeURIComponent(seedId)}`;
+    try {
+      assert.equal((await json(path, "DELETE")).response.status, 200);
+      assert.equal((await json(path, "DELETE")).response.status, 404);
+    } finally {
+      await db.query("DELETE FROM site_content_records WHERE id = $1 AND is_deleted", [seedId]);
+    }
+  });
+
   await check("content and media deletions persist", async () => {
     for (const id of ids) {
       const deletion = await fetch(`${baseUrl}/api/admin/content?id=${id}`, { method: "DELETE", headers: { origin, cookie } });

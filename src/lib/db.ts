@@ -47,9 +47,7 @@ export function getPool(): Pool | null {
     console.error("Unexpected error on idle PostgreSQL client", err);
   });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalThis.__pgPool = pool;
-  }
+  globalThis.__pgPool = pool;
 
   return pool;
 }

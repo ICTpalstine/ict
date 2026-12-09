@@ -143,6 +143,7 @@ export async function deleteContentRecord(id: string) {
      ) OR $3::boolean
      ON CONFLICT (id) DO UPDATE
      SET is_deleted = TRUE, updated_at = NOW()
+     WHERE NOT site_content_records.is_deleted
      RETURNING id`,
     [id, JSON.stringify(seeded ?? { id }), Boolean(seeded)],
   );
