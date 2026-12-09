@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminRequired, hasAdminSession } from "@/lib/admin-auth";
-import { deleteMedia, inspectImageFile, listMedia, storeMedia } from "@/lib/local-media";
+import { deleteMedia, inspectImageFile, listMedia, storeMediaBatch } from "@/lib/local-media";
 import { badRequestResponse, consumeRateLimit, isSameOriginMutation, rateLimitResponse, readFormDataBody } from "@/lib/request-security";
 
 export const runtime = "nodejs";
@@ -37,11 +37,12 @@ export async function POST(request: NextRequest) {
     if (verified.some((image) => image === null)) {
       return badRequestResponse(415, "صيغة الصورة غير مدعومة. استخدم PNG أو JPEG أو GIF أو WebP أو BMP أو TIFF أو AVIF.");
     }
-    const items = [];
-    for (const [index, file] of files.entries()) {
-      const image = verified[index];
-      if (image) items.push(await storeMedia(file, image));
-    }
+    const items = await storeMediaBatch(
+      files.flatMap((file, index) => {
+        const verifiedImage = verified[index];
+        return verifiedImage ? [{ file, verifiedImage }] : [];
+      }),
+    );
     return NextResponse.json({ items: items.map((item) => ({ ...item, url: `/api/media/${item.id}` })) }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "تعذّر حفظ الصور على الخادم." }, { status: 500 });

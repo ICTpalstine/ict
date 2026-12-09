@@ -12,18 +12,20 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "db:init": "tsx scripts/init-db.ts",
+    "test:acceptance": "node scripts/acceptance-api.mjs",
+    "db:init": "node --conditions=react-server --import tsx scripts/init-db.ts",
     "links:check": "tsx scripts/check-links.ts",
     "content:validate": "tsx scripts/import-content.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
-    "next": "16.4.3",
+    "next": "16.4.5",
     "nodemailer": "10.2.1",
     "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "server-only": "0.0.1",
     "tailwind-merge": "^3.3.1",
     "zod": "^4.1.12"
   },
