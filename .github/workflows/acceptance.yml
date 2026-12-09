@@ -1,0 +1,95 @@
+name: PostgreSQL acceptance
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ["codex/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-acceptance:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ict_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ict_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ict_test
+      NEXT_PUBLIC_SITE_URL: https://ict.example
+      ADMIN_PASSWORD: acceptance-test-password
+      ADMIN_SESSION_SECRET: acceptance-test-secret-not-used-outside-ci-2026
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Initialize an empty database twice
+        run: |
+          pnpm db:init
+          pnpm db:init
+
+      - name: Preserve existing content and media during schema initialization
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO site_content_records (id, record) VALUES ('acceptance-preserved', jsonb_build_object('id', 'acceptance-preserved', 'marker', 'preserved', 'updatedAt', '2026-12-07T00:00:00.000Z')); INSERT INTO media_assets (id, name, type, size, data) VALUES ('00000000-0000-4000-8000-000000000099', 'acceptance-preserved.png', 'image/png', 1, decode('00', 'hex'));"
+          pnpm db:init
+          test "$(psql "$DATABASE_URL" -Atc "SELECT record->>'marker' FROM site_content_records WHERE id='acceptance-preserved'")" = "preserved"
+          test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM media_assets WHERE id='00000000-0000-4000-8000-000000000099'")" = "1"
+
+      - name: Build production app
+        run: pnpm build
+
+      - name: Test authenticated content and media APIs
+        run: |
+          pnpm start --port 3000 > "$RUNNER_TEMP/ict-next-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:3000/api/admin/session > /dev/null; then break; fi
+            sleep 2
+          done
+          curl --fail --silent http://localhost:3000/api/admin/session > /dev/null
+          if ACCEPTANCE_MEDIA_ID_FILE="$RUNNER_TEMP/ict-acceptance-media-id" pnpm test:acceptance; then
+            :
+          else
+            cat "$RUNNER_TEMP/ict-next-server.log"
+            exit 1
+          fi
+
+      - name: Restart app and verify uploaded image persists
+        run: |
+          pnpm start --port 3000 > "$RUNNER_TEMP/ict-next-restarted.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          ACCEPTANCE_MEDIA_ID_FILE="$RUNNER_TEMP/ict-acceptance-media-id" node scripts/acceptance-media-restart.mjs
+
+      - name: Back up and restore into a separate database
+        run: |
+          pg_dump --format=custom --no-owner --no-acl --file="$RUNNER_TEMP/ict-acceptance.dump" "$DATABASE_URL"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ict_restore_test"
+          RESTORE_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ict_restore_test
+          pg_restore --exit-on-error --no-owner --no-acl --dbname="$RESTORE_DATABASE_URL" "$RUNNER_TEMP/ict-acceptance.dump"
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT record->>'marker' FROM site_content_records WHERE id='acceptance-preserved'")" = "preserved"
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM media_assets WHERE id='00000000-0000-4000-8000-000000000099'")" = "1"

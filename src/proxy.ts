@@ -18,11 +18,15 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(adminPath, request.url));
   }
 
-  const hasLocale = locales.some(
+  const pathLocale = locales.find(
     (locale) => pathname === `/${locale}` || pathname.startsWith(`/${locale}/`),
   );
 
-  if (hasLocale) return NextResponse.next();
+  if (pathLocale) {
+    const headers = new Headers(request.headers);
+    headers.set("x-ict-locale", pathLocale);
+    return NextResponse.next({ request: { headers } });
+  }
 
   const locale = request.headers
     .get("accept-language")
